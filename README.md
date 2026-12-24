@@ -16,6 +16,7 @@ template URLs to use:
 
 - Personal: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/PROXY_TOKEN/personal/orange/all/{zoom}/{x}/{y}@2x.png`
 - Global: `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/PROXY_TOKEN/global/orange/all/{zoom}/{x}/{y}@2x.png`
+- Weekly (the last seven days): `https://strava-heatmap-proxy.YOUR_NAMESPACE.workers.dev/PROXY_TOKEN/weekly/rainbow/winter/{zoom}/{x}/{y}.png`
 
 Every request must carry the `PROXY_TOKEN` secret as its first path segment.
 Anything else, including `/`, returns 404.
@@ -30,6 +31,24 @@ Anything else, including `/`, returns 404.
 - On foot: on the global heatmap `run` is every on-foot sport together (run,
   trail run, walk, hike). On the personal heatmap `run` is runs only, so use
   `sport_Run` and `sport_Hike` as two layers there.
+
+### Weekly heatmap
+
+`weekly` is Strava's Weekly Heatmap: public activities from the last seven
+days, which Strava rebuilds every 24 hours. It shows where people have skied
+this week, so which lifts, runs and tours are in use right now. Subscribers
+only, like the personal heatmap.
+
+- Activities: the same names as above (`winter`, `sport_BackcountrySki`, ...),
+  one per layer. A comma-separated list gives a blank tile.
+- Colors: `rainbow` (Strava's own blue to red scale, the only colored one) or
+  `grayscale` (the pixel value is the heat). Anything else returns 400.
+- Size: `{y}.png` (512px) only; `@2x` and `@small` return 400.
+- The proxy keeps weekly tiles for 3 hours, not `TILE_CACHE_SECS`.
+
+The upstream URL is not documented. It comes from the `weekly-heatmap.json`
+tile definition in Strava's web map (checked 2026-12-24):
+`https://content-a.strava.com/weeklyheat/{z}/{x}/{y}?sport_types=...&format=png&colormap=...&missing=empty`.
 
 # Deploying the proxy
 

@@ -50,19 +50,24 @@ async function handleRequest(event) {
 
     if (!response) {
       const r = new Router();
-      r.get("/[^/]+/(personal|global)/.*", (req) =>
+      r.get("/[^/]+/(personal|global|weekly)/.*", (req) =>
         handleTileProxyRequest(req, event),
       );
 
       response = await r.route(event.request);
 
       if (Env.TILE_CACHE_SECS > 0 && response.status === 200) {
+        // Strava rebuilds the weekly heatmap every day, so its tiles are kept
+        // for a shorter time than the all-time ones.
+        const isWeekly =
+          new URL(event.request.url).pathname.split("/")[2] === "weekly";
+        const cacheSecs = isWeekly
+          ? Math.min(Env.TILE_CACHE_SECS, WEEKLY_CACHE_SECS)
+          : Env.TILE_CACHE_SECS;
+
         response = new Response(response.body, response);
         // Replace Strava's own Cache-Control rather than adding a second one.
-        response.headers.set(
-          "Cache-Control",
-          `max-age=${Env.TILE_CACHE_SECS}`,
-        );
+        response.headers.set("Cache-Control", `max-age=${cacheSecs}`);
         event.waitUntil(
           caches.default.put(event.request.url, response.clone()),
         );
@@ -166,13 +171,31 @@ const GLOBAL_MAP_URL =
   "https://content-a.strava.com/" +
   "identified/globalheat/{activity}/{color}/{z}/{x}/{y}{res}.png?v=19{qs}";
 
+// The weekly heatmap: public activities from the last seven days, rebuilt by
+// Strava every 24 hours. Subscribers only. It has one size (512px) and two
+// colormaps: Strava's own blue-to-red one (anything but "grayscale" gives it),
+// and "grayscale", where the pixel value is the heat.
+const WEEKLY_MAP_URL =
+  "https://content-a.strava.com/" +
+  "weeklyheat/{z}/{x}/{y}?sport_types={activity}&format=png" +
+  "&colormap={color}&missing=empty";
+
+const WEEKLY_COLORS = ["rainbow", "grayscale"];
+const WEEKLY_CACHE_SECS = 3 * 60 * 60;
+
+const BASE_URLS = {
+  personal: PERSONAL_MAP_URL,
+  global: GLOBAL_MAP_URL,
+  weekly: WEEKLY_MAP_URL,
+};
+
 // Proxy requests from /kind/color/activity/z/x/y(?@2x).png to baseUrl
 async function handleTileProxyRequest(request, event) {
   const url = new URL(request.url);
 
   const match = url.pathname.match(
     new RegExp(
-      "^/[^/]+/(personal|global)/(\\w+)/(\\w+)/(\\d+)/(\\d+)/(\\d+)(@small|@2x)?\\.png$",
+      "^/[^/]+/(personal|global|weekly)/(\\w+)/(\\w+)/(\\d+)/(\\d+)/(\\d+)(@small|@2x)?\\.png$",
     ),
   );
   if (match === null) {
@@ -200,6 +223,22 @@ async function handleTileProxyRequest(request, event) {
     );
   }
 
+  if (kind === "weekly") {
+    // Strava ignores an unknown colormap and has no other tile size, so say so
+    // here instead of serving something the map source did not ask for.
+    if (!WEEKLY_COLORS.includes(color)) {
+      return new Response(
+        `unknown weekly color "${color}", use one of: ${WEEKLY_COLORS.join(", ")}`,
+        { status: 400 },
+      );
+    }
+    if (res) {
+      return new Response("weekly tiles have one size, use {y}.png", {
+        status: 400,
+      });
+    }
+  }
+
   const data = {
     strava_id: Env.STRAVA_ID,
     color,
@@ -212,7 +251,7 @@ async function handleTileProxyRequest(request, event) {
     qs: res === "@small" ? "&px=256" : "",
   };
 
-  const baseUrl = kind === "personal" ? PERSONAL_MAP_URL : GLOBAL_MAP_URL;
+  const baseUrl = BASE_URLS[kind];
   // replace templated data in base URL
   const proxyUrl = baseUrl.replace(/\{(\w+)\}/g, (_, key) => data[key]);
 
